@@ -2,8 +2,10 @@
 <html lang="es">
   <head>
     <meta charset="utf-8">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-nT42pma9WKRkkBJCem3HO08fVV192Pw48LzKs3j+Gdk=' 'sha256-QJPENAjzOdBbQYKk/7KFOmv1G7KytA3jMl+bUjE6HPc=' 'sha256-e6aaGKu3XMozFfL4OR29DtNJOHby2mlHNMHuaurYvLo=' 'sha256-9OPm4oKu0lvVxqiKsohP/9zUli0XPtnQlk+e/GO4d1I=' 'sha256-nEBoSPSvkCaq34dLyEcgfA4rZb+ykvUFNofqX6mOjOs=' 'sha256-oeD3FhpbMFVDBt26qFPEZulR4W7GL2fJ38VycsufE7w=' 'sha256-sG75rrz/+xUBbtTFqRSeuAqeJIzTX/PMs4zaF1Gvp28=' 'sha256-jgXpQUIEBAEI62hdh8sn9eW18ZCYOaMj4zTXhBjRz1A=' https://accounts.google.com/gsi/client; style-src 'unsafe-inline' https://accounts.google.com/gsi/style; img-src data:; frame-src https://accounts.google.com/gsi/; connect-src 'self' https://accounts.google.com/gsi/ https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-nT42pma9WKRkkBJCem3HO08fVV192Pw48LzKs3j+Gdk=' 'sha256-FnehmnrqzAN4yg2G66RVnj77JlT2wXU5qoU9AzMUyWo=' 'sha256-e6aaGKu3XMozFfL4OR29DtNJOHby2mlHNMHuaurYvLo=' 'sha256-Qmf1JJo6CfZ7M01sP3OjpCfL9UoOGO6mSMVLLgy/wTg=' 'sha256-nEBoSPSvkCaq34dLyEcgfA4rZb+ykvUFNofqX6mOjOs=' 'sha256-oeD3FhpbMFVDBt26qFPEZulR4W7GL2fJ38VycsufE7w=' 'sha256-sG75rrz/+xUBbtTFqRSeuAqeJIzTX/PMs4zaF1Gvp28=' 'sha256-pBeVIvzm77HBXFyvoduPvPcNQXIyUmktfhbDINsdswE=' https://accounts.google.com/gsi/client; style-src 'unsafe-inline' https://accounts.google.com/gsi/style; img-src data:; frame-src https://accounts.google.com/gsi/; connect-src 'self' https://accounts.google.com/gsi/ https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="preconnect" href="https://script.google.com">
+    <link rel="preconnect" href="https://script.googleusercontent.com" crossorigin>
     <title>IMPULSA Donativos · PRUEBAS</title>
     <style>
   /* IMPULSA colors, taken from the logo (no official palette yet). Same values in
@@ -600,9 +602,26 @@
    * Hiding buttons by role is only comfort: the API checks every request again.
    */
   const Api = (() => {
+    // Answers that arrived before being asked for: the first screen comes with the login,
+    // and the donation form is requested while the person looks at the projects. Each one
+    // is used once, for one minute at most, and any change to the data discards them.
+    const AHEAD_MS = 60 * 1000;
+    const ahead = new Map();
+
+    function keep(action, promise) {
+      ahead.set(action, { at: Date.now(), promise: promise });
+    }
+
+    function take(action) {
+      const entry = ahead.get(action);
+      ahead.delete(action);
+      return entry && Date.now() - entry.at < AHEAD_MS ? entry.promise : null;
+    }
+
     async function post(token, action, data) {
       // text/plain keeps it a "simple" request: no CORS preflight, which Apps Script
       // cannot answer.
+      const started = Date.now();
       const response = await fetch(ENV.apiUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -611,11 +630,20 @@
       if (!response.ok) {
         return { ok: false, error: { code: 'INTERNAL', message: 'El servidor respondió ' + response.status + '.' } };
       }
-      return response.json();
+      const result = await response.json();
+      if (api.onTime) api.onTime(Date.now() - started);
+      return result;
     }
 
     /** Never throws: a lost connection becomes { ok: false, error: { code: 'NETWORK' } }. */
     async function call(action, data) {
+      if (!/^(get|list|search|check)/.test(action)) ahead.clear();
+      const early = data ? null : await take(action);
+      if (early && early.ok) return early;
+      return send(action, data);
+    }
+
+    async function send(action, data) {
       try {
         const token = await Auth.getToken();
         const result = await post(token, action, data);
@@ -629,7 +657,15 @@
       }
     }
 
-    return { call };
+    const api = {
+      call,
+      /** Stores an answer that came with another one. */
+      give: (action, data) => keep(action, Promise.resolve({ ok: true, data: data })),
+      /** Asks now for something that will probably be needed soon. */
+      prefetch: (action) => keep(action, send(action)),
+      onTime: null,
+    };
+    return api;
   })();
 
   // ---------- small DOM helpers (text only, never HTML) ----------
@@ -822,7 +858,10 @@ const Units = (() => {
     setText('top-user', Session.user.name + ' · ' + Session.user.roleLabel);
     document.querySelectorAll('[data-needs]').forEach((b) => { b.hidden = !Session.can(b.dataset.needs); });
     $('top').hidden = false;
+    const home = Session.user.home;
+    if (home) Api.give(home.action, home.data);
     goHome();
+    if (home && home.action !== 'getDonationForm' && Session.can('getDonationForm')) Api.prefetch('getDonationForm');
   }
 </script>
 
@@ -988,7 +1027,9 @@ const Units = (() => {
 
     async function openList(message) {
       View.show('view-projects');
-      showMessage('projects-message', message || 'Cargando…');
+      // Coming back: the last list is shown at once while the current one arrives.
+      if (projects.length) renderList();
+      showMessage('projects-message', message || (projects.length ? 'Actualizando…' : 'Cargando…'));
       const result = await Api.call('getDashboard');
       if (!result.ok) return showMessage('projects-message', result.error.message, true);
       showMessage('projects-message', message || '');
@@ -1032,7 +1073,10 @@ const Units = (() => {
 
     async function openDetail(id, message) {
       View.show('view-project');
-      ['project-name', 'project-status', 'project-info', 'project-percent'].forEach((n) => setText(n, ''));
+      ['project-status', 'project-info', 'project-percent'].forEach((n) => setText(n, ''));
+      const known = projects.find((p) => p.id === id);
+      setText('project-name', known ? known.name : '');
+      $('project-bar').style.width = (known ? known.percent : 0) + '%';
       $('project-rows').replaceChildren();
       $('project-donations').replaceChildren();
       $('project-donate').hidden = true;
@@ -1971,7 +2015,10 @@ const Units = (() => {
 
   if (ENV.name !== 'PRODUCCION') {
     const banner = $('env-banner');
-    banner.textContent = 'AMBIENTE DE ' + ENV.name + ' · datos inventados';
+    const label = 'AMBIENTE DE ' + ENV.name + ' · datos inventados';
+    banner.textContent = label;
+    // Only outside production: how long the last answer took, to follow the speed.
+    Api.onTime = (ms) => { banner.textContent = label + ' · respuesta ' + (ms / 1000).toFixed(1) + ' s'; };
     banner.hidden = false;
   }
   $('retry').addEventListener('click', start);
