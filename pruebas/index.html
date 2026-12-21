@@ -2,7 +2,7 @@
 <html lang="es">
   <head>
     <meta charset="utf-8">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-nT42pma9WKRkkBJCem3HO08fVV192Pw48LzKs3j+Gdk=' 'sha256-QJPENAjzOdBbQYKk/7KFOmv1G7KytA3jMl+bUjE6HPc=' 'sha256-e6aaGKu3XMozFfL4OR29DtNJOHby2mlHNMHuaurYvLo=' 'sha256-9OPm4oKu0lvVxqiKsohP/9zUli0XPtnQlk+e/GO4d1I=' 'sha256-nEBoSPSvkCaq34dLyEcgfA4rZb+ykvUFNofqX6mOjOs=' 'sha256-oeD3FhpbMFVDBt26qFPEZulR4W7GL2fJ38VycsufE7w=' 'sha256-2ZKRbZ/VgAfIx7UFl54BOkgjG/U99LH7qiIWas+Wj3U=' 'sha256-jgXpQUIEBAEI62hdh8sn9eW18ZCYOaMj4zTXhBjRz1A=' https://accounts.google.com/gsi/client; style-src 'unsafe-inline' https://accounts.google.com/gsi/style; img-src data:; frame-src https://accounts.google.com/gsi/; connect-src 'self' https://accounts.google.com/gsi/ https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-nT42pma9WKRkkBJCem3HO08fVV192Pw48LzKs3j+Gdk=' 'sha256-QJPENAjzOdBbQYKk/7KFOmv1G7KytA3jMl+bUjE6HPc=' 'sha256-e6aaGKu3XMozFfL4OR29DtNJOHby2mlHNMHuaurYvLo=' 'sha256-9OPm4oKu0lvVxqiKsohP/9zUli0XPtnQlk+e/GO4d1I=' 'sha256-nEBoSPSvkCaq34dLyEcgfA4rZb+ykvUFNofqX6mOjOs=' 'sha256-oeD3FhpbMFVDBt26qFPEZulR4W7GL2fJ38VycsufE7w=' 'sha256-sG75rrz/+xUBbtTFqRSeuAqeJIzTX/PMs4zaF1Gvp28=' 'sha256-jgXpQUIEBAEI62hdh8sn9eW18ZCYOaMj4zTXhBjRz1A=' https://accounts.google.com/gsi/client; style-src 'unsafe-inline' https://accounts.google.com/gsi/style; img-src data:; frame-src https://accounts.google.com/gsi/; connect-src 'self' https://accounts.google.com/gsi/ https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>IMPULSA Donativos · PRUEBAS</title>
     <style>
@@ -66,6 +66,7 @@
   .bar { height: 0.6rem; background: #eee; border-radius: 1rem; overflow: hidden; max-width: 28rem; }
   .bar > div { height: 100%; background: var(--green); width: 0; }
   th.num, td.num { text-align: right; white-space: nowrap; }
+  td.one-line { white-space: nowrap; }
   td.missing { color: #b00020; font-weight: 600; }
   td.done { color: #2e7d32; }
   tr.void-row td { background: #fdf6e3; }
@@ -1944,9 +1945,9 @@ const Units = (() => {
       body.replaceChildren();
       result.data.entries.forEach((e) => {
         const row = document.createElement('tr');
-        cell(row, Format.moment(e.at));
+        cell(row, Format.moment(e.at), 'one-line');
         cell(row, e.email);
-        cell(row, ACTION_LABELS[e.action] || e.action);
+        cell(row, ACTION_LABELS[e.action] || e.action, 'one-line');
         cell(row, [e.entity, e.entityId].filter(Boolean).join(' '));
         cell(row, e.detail);
         body.appendChild(row);
