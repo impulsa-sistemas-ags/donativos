@@ -2,7 +2,7 @@
 <html lang="es">
   <head>
     <meta charset="utf-8">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-nT42pma9WKRkkBJCem3HO08fVV192Pw48LzKs3j+Gdk=' 'sha256-u9adcTqmQhquB7An0Lawkvx0EUcFWxzpyvfQzh2qinA=' 'sha256-e6aaGKu3XMozFfL4OR29DtNJOHby2mlHNMHuaurYvLo=' 'sha256-ZWAMOQlQC62h5bhy+pFLsUcT5Qc83KHi500QkJvJWfc=' 'sha256-vKjT8Ml42aUUaGJLhCuhnYjXFcrcictnbQo+eA3HSzk=' 'sha256-iEbFVUZFjjjdkM+h/Nq4u5yO+XgnrOgU1zHQ8pmsiio=' 'sha256-WP8nDUyJq1+LxzZhn/l60lZJDP64/Wl/Q8CxEddJvy4=' 'sha256-gdbFAhquKRAMElbkqt7UsFTWe6dmPbNcn/DC4XZ+XZA=' https://accounts.google.com/gsi/client; style-src 'unsafe-inline' https://accounts.google.com/gsi/style; img-src data:; frame-src https://accounts.google.com/gsi/; connect-src 'self' https://accounts.google.com/gsi/ https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-nT42pma9WKRkkBJCem3HO08fVV192Pw48LzKs3j+Gdk=' 'sha256-uV80a5JYVT9wgQ4w6kPiEfMpnaXpneN+VU/i6c+bQoA=' 'sha256-RFUFbA4gR5vaBR+NPF+0izCjHIAEhr9KA5CZlhgBaWo=' 'sha256-K2yM7/DeqM/37H4huUK7mX+QTpdaDqlrjU5zPKg2600=' 'sha256-OnPFE9gnS2hPnaWluohSW3W23NMpt8JuRPlDMPM3EEU=' 'sha256-gYQbKhl+jW0z9PtDTn8XTGVSW0bkBuCvvJ2YE/miXDM=' 'sha256-ap2hFdcWzdexX9rUDk2BP4juoeTCWdu337xhwyO/1mU=' 'sha256-gdbFAhquKRAMElbkqt7UsFTWe6dmPbNcn/DC4XZ+XZA=' https://accounts.google.com/gsi/client; style-src 'unsafe-inline' https://accounts.google.com/gsi/style; img-src data:; frame-src https://accounts.google.com/gsi/; connect-src 'self' https://accounts.google.com/gsi/ https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <link rel="preconnect" href="https://script.google.com">
     <link rel="preconnect" href="https://script.googleusercontent.com" crossorigin>
@@ -986,6 +986,42 @@ const Units = (() => {
   /** Screens register here: Routes.projects = () => ...; */
   const Routes = {};
 
+  /**
+   * One value that survives reloading THIS tab and is gone when the tab is closed
+   * (sessionStorage, never localStorage). If the browser does not allow it, the page
+   * works as if nothing had been kept.
+   */
+  function tabMemory(name) {
+    const key = 'impulsa-' + ENV.name + '-' + name; // PRUEBAS and production share the site
+    return {
+      read: () => { try { return JSON.parse(sessionStorage.getItem(key)); } catch (err) { return null; } },
+      write: (value) => { try { sessionStorage.setItem(key, JSON.stringify(value)); } catch (err) { /* not kept */ } },
+      clear: () => { try { sessionStorage.removeItem(key); } catch (err) { /* nothing kept */ } },
+    };
+  }
+
+  /**
+   * The screen to come back to after a reload: a route and, for a file, its id. Forms do
+   * not count: a reload goes back to the screen they were opened from.
+   */
+  const Place = (() => {
+    const memory = tabMemory('place');
+    const NEEDS = {
+      projects: 'getDashboard', project: 'getProject', donation: 'getDonationForm', donors: 'listDonors',
+      donor: 'getDonor', users: 'listUsers', audit: 'getAuditLog',
+    };
+    return {
+      set: (route, id) => memory.write({ route: route, id: id || '', email: Session.user && Session.user.email }),
+      /** Only for the same person, and if their role still allows it. */
+      last: () => {
+        const place = memory.read();
+        const ok = place && Object.hasOwn(NEEDS, place.route) && place.email === Session.user.email && Session.can(NEEDS[place.route]);
+        return ok ? place : null;
+      },
+      clear: memory.clear,
+    };
+  })();
+
   const Session = { user: null, can: (action) => !!Session.user && Session.user.allowed.indexOf(action) !== -1 };
 
   function showFatal(error) {
@@ -1030,8 +1066,10 @@ const Units = (() => {
     $('top').hidden = false;
     const home = Session.user.home;
     if (home) Api.give(home.action, home.data);
-    goHome();
-    if (home && home.action !== 'getDonationForm' && Session.can('getDonationForm')) Api.prefetch('getDonationForm');
+    const place = Place.last();
+    if (place) Routes[place.route](place.id);
+    else goHome();
+    if (home && home.action !== 'getDonationForm' && !(place && place.route === 'donation') && Session.can('getDonationForm')) Api.prefetch('getDonationForm');
   }
 </script>
 
@@ -1040,13 +1078,14 @@ const Units = (() => {
    * Who is using the page (decision D-10, docs/03-arquitectura.md §3.8).
    *  - Google's own button gives an ID token; the person chooses the account, so it
    *    works with several Google accounts open in the same browser;
-   *  - the token lives only in memory (never localStorage), about one hour;
+   *  - the token lasts about one hour. It is kept for this tab only (tabMemory), so a
+   *    reload does not ask again; closing the tab or changing account erases it;
    *  - when it ends we ask again ON TOP of the screen: what was typed stays there;
    *  - the account never changes in the middle of a session: nothing can be saved in
    *    the name of someone else. Another account means starting the page again.
    * createAuth has no DOM and no Google in it, so tests/page-auth.test.js can run it.
    */
-  function createAuth(ui, now) {
+  function createAuth(ui, now, kept) {
     let token = null;
     let email = null;
     let endsAt = 0;
@@ -1063,8 +1102,18 @@ const Units = (() => {
       }
     }
 
+    function restore() {
+      const before = kept.read();
+      const who = before && decode(before.token);
+      if (!who || !(now() < before.endsAt)) return kept.clear();
+      token = before.token;
+      email = who.email;
+      endsAt = before.endsAt;
+    }
+
     function ask() {
       token = null;
+      kept.clear();
       if (!waiting) {
         waiting = {};
         waiting.promise = new Promise((resolve, reject) => { waiting.resolve = resolve; waiting.reject = reject; });
@@ -1085,12 +1134,14 @@ const Units = (() => {
       email = who.email;
       // Measured from when it arrived, so a phone with a wrong clock works too.
       endsAt = now() + Math.max(0, who.seconds - 60) * 1000;
+      kept.write({ token: token, endsAt: endsAt });
       const done = waiting;
       waiting = null;
       ui.close();
       if (done) done.resolve(token);
     }
 
+    restore();
     return {
       receive,
       getToken: () => (token && now() < endsAt ? Promise.resolve(token) : ask()),
@@ -1172,11 +1223,14 @@ const Units = (() => {
 
     /** Leaves nothing of the previous person on the page: it is loaded again. */
     function changeAccount() {
+      session.clear();
+      Place.clear();
       if (window.google && google.accounts) google.accounts.id.disableAutoSelect();
       location.reload();
     }
 
-    const core = createAuth({ open, close, problem }, () => Date.now());
+    const session = tabMemory('session');
+    const core = createAuth({ open, close, problem }, () => Date.now(), session);
     document.querySelectorAll('[data-change-account]').forEach((b) => b.addEventListener('click', changeAccount));
     byId('login-retry').addEventListener('click', () => open(null));
     byId('renew-cancel').addEventListener('click', core.cancel);
@@ -1199,6 +1253,7 @@ const Units = (() => {
 
     async function openList(message) {
       View.show('view-projects');
+      Place.set('projects');
       // Coming back: the last list is shown at once while the current one arrives.
       if (projects.length) renderList();
       showMessage('projects-message', message || (projects.length ? 'Actualizando…' : 'Cargando…'));
@@ -1255,6 +1310,7 @@ const Units = (() => {
       const fresh = detailOpened();
       current = null;
       View.show('view-project');
+      Place.set('project', id);
       ['project-status', 'project-info', 'project-percent'].forEach((n) => setText(n, ''));
       const known = projects.find((p) => p.id === id);
       setText('project-name', known ? known.name : '');
@@ -1530,6 +1586,7 @@ const Units = (() => {
 
     async function open(projectId) {
       View.show('view-donation');
+      Place.set('donation');
       $('donation-done').hidden = true;
       form.hidden = true;
       $('donation-none').hidden = true;
@@ -1789,6 +1846,7 @@ const Units = (() => {
 
     async function openList(message) {
       View.show('view-donors');
+      Place.set('donors');
       showMessage('donors-message', message || 'Cargando…');
       const result = await Api.call('listDonors');
       if (!result.ok) return showMessage('donors-message', result.error.message, true);
@@ -1832,6 +1890,7 @@ const Units = (() => {
     async function openDetail(id, message) {
       const fresh = detailOpened();
       View.show('view-donor');
+      Place.set('donor', id);
       ['donor-name', 'donor-type', 'donor-public', 'donor-notice'].forEach((n) => setText(n, ''));
       $('donor-contact').hidden = true;
       $('donor-requests').replaceChildren();
@@ -2084,6 +2143,7 @@ const Units = (() => {
   })();
 
   Routes.donors = () => Donors.openList();
+  Routes.donor = (id) => Donors.openDetail(id);
 </script>
 
     <script>
@@ -2097,6 +2157,7 @@ const Units = (() => {
 
     async function open() {
       View.show('view-users');
+      Place.set('users');
       // The form needs the list of roles: no "new user" until it has arrived.
       $('users-new').disabled = true;
       showMessage('users-message', 'Cargando…');
@@ -2200,6 +2261,7 @@ const Units = (() => {
 
     async function open() {
       View.show('view-audit');
+      Place.set('audit');
       await search();
     }
 
@@ -2231,8 +2293,8 @@ const Units = (() => {
     return { open };
   })();
 
-  Routes.users = Users.open;
-  Routes.audit = Audit.open;
+  Routes.users = () => Users.open();
+  Routes.audit = () => Audit.open();
 </script>
 
     <script>
