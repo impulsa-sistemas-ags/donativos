@@ -2,7 +2,7 @@
 <html lang="es">
   <head>
     <meta charset="utf-8">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-nT42pma9WKRkkBJCem3HO08fVV192Pw48LzKs3j+Gdk=' 'sha256-I6lwUvOjeao33WToTakg3tfNodOuA6RI74eEQRYjfYk=' 'sha256-e6aaGKu3XMozFfL4OR29DtNJOHby2mlHNMHuaurYvLo=' 'sha256-388nQOtAXKgng4Krqj3nYrk61x/GBX3mLihmXIo6/rE=' 'sha256-sZMKiwnZsbTFZwoJe1HKi/JOcLQQ3lELYxlWeMYfaOo=' 'sha256-47HasBEDL0guizxc/5tXrUQzUqxQvHsnVUUT7dVczhE=' 'sha256-VYDosW4lOYyh7sVZPvjjtBjSb1Z8EVQjQc/B63BzZCA=' 'sha256-gdbFAhquKRAMElbkqt7UsFTWe6dmPbNcn/DC4XZ+XZA=' https://accounts.google.com/gsi/client; style-src 'unsafe-inline' https://accounts.google.com/gsi/style; img-src data:; frame-src https://accounts.google.com/gsi/; connect-src 'self' https://accounts.google.com/gsi/ https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-nT42pma9WKRkkBJCem3HO08fVV192Pw48LzKs3j+Gdk=' 'sha256-u9adcTqmQhquB7An0Lawkvx0EUcFWxzpyvfQzh2qinA=' 'sha256-e6aaGKu3XMozFfL4OR29DtNJOHby2mlHNMHuaurYvLo=' 'sha256-ZWAMOQlQC62h5bhy+pFLsUcT5Qc83KHi500QkJvJWfc=' 'sha256-vKjT8Ml42aUUaGJLhCuhnYjXFcrcictnbQo+eA3HSzk=' 'sha256-/CdczGScIAvaOjebPxHq/3uriRGeM6WlaNFv6o6gFqM=' 'sha256-VYDosW4lOYyh7sVZPvjjtBjSb1Z8EVQjQc/B63BzZCA=' 'sha256-gdbFAhquKRAMElbkqt7UsFTWe6dmPbNcn/DC4XZ+XZA=' https://accounts.google.com/gsi/client; style-src 'unsafe-inline' https://accounts.google.com/gsi/style; img-src data:; frame-src https://accounts.google.com/gsi/; connect-src 'self' https://accounts.google.com/gsi/ https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <link rel="preconnect" href="https://script.google.com">
     <link rel="preconnect" href="https://script.googleusercontent.com" crossorigin>
@@ -710,14 +710,40 @@
       return entry && Date.now() - entry.at < AHEAD_MS ? entry.promise : null;
     }
 
-    async function post(token, action, data) {
+    // How long to wait for an answer: with a bad connection it might never arrive.
+    const WAIT_MS = 45 * 1000;
+    const WAIT_REPORT_MS = 120 * 1000;
+
+    // A save without a clear answer may have been done or not. Repeating the SAME data
+    // sends the same request id, and the API does not save it twice (shared/Once.js).
+    // After half an hour the same data is taken as a new record.
+    const UNCLEAR_MS = 30 * 60 * 1000;
+    const unclear = new Map(); // action + data -> { id, at }
+    const writes = (action) => /^(save|register|quickCreate|void)/.test(action);
+
+    function newId() {
+      return [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+    }
+
+    async function post(token, action, data, requestId) {
+      const stop = new AbortController();
+      const timer = setTimeout(() => stop.abort(), action === 'generateReport' ? WAIT_REPORT_MS : WAIT_MS);
+      try {
+        return await ask(token, action, data, requestId, stop.signal);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    async function ask(token, action, data, requestId, signal) {
       // text/plain keeps it a "simple" request: no CORS preflight, which Apps Script
       // cannot answer.
       const started = Date.now();
       const response = await fetch(ENV.apiUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ action: action, token: token, data: data || {} }),
+        body: JSON.stringify({ action: action, token: token, data: data || {}, requestId: requestId }),
+        signal: signal,
       });
       if (!response.ok) {
         return { ok: false, error: { code: 'INTERNAL', message: 'El servidor respondió ' + response.status + '.' } };
@@ -736,16 +762,26 @@
     }
 
     async function send(action, data) {
+      const key = action + JSON.stringify(data || {});
+      let requestId;
+      if (writes(action)) {
+        const before = unclear.get(key);
+        requestId = before && Date.now() - before.at < UNCLEAR_MS ? before.id : newId();
+        unclear.set(key, { id: requestId, at: Date.now() });
+      }
       try {
         const token = await Auth.getToken();
-        const result = await post(token, action, data);
-        if (result.ok || result.error.code !== 'UNAUTHENTICATED') return result;
-        return await post(await Auth.renew(token), action, data);
+        let result = await post(token, action, data, requestId);
+        if (!result.ok && result.error.code === 'UNAUTHENTICATED') result = await post(await Auth.renew(token), action, data, requestId);
+        if (result.ok) unclear.delete(key);
+        return result;
       } catch (err) {
         if (err && err.signInCancelled) {
           return { ok: false, error: { code: 'UNAUTHENTICATED', message: 'Tu sesión terminó y no se guardó nada. Lo que escribiste sigue aquí: intenta de nuevo.' } };
         }
-        return { ok: false, error: { code: 'NETWORK', message: 'Sin conexión. Revisa tu internet; tus datos siguen en el formulario.' } };
+        return { ok: false, error: { code: 'NETWORK', message: writes(action)
+          ? 'No llegó la respuesta y no sabemos si se guardó. Revisa tu internet y presiona el botón otra vez sin cambiar nada: no se guardará dos veces.'
+          : 'No llegó la respuesta. Revisa tu internet e intenta de nuevo.' } };
       }
     }
 
@@ -806,16 +842,35 @@
     if (window.matchMedia('(hover: hover)').matches) node.focus();
   }
 
+  /**
+   * While it saves, the form cannot be changed: what is on the screen is what is saved.
+   * Read the form's data BEFORE calling it.
+   */
   async function busy(btn, label, work) {
     const original = btn.textContent;
+    const form = btn.closest('form');
+    if (form) form.inert = true;
     btn.disabled = true;
     btn.textContent = label;
     try {
       return await work();
     } finally {
+      if (form) form.inert = false;
       btn.disabled = false;
       btn.textContent = original;
     }
+  }
+
+  /**
+   * For screens that open one record after another: the answer of the previous one may
+   * arrive late and must not be shown. const fresh = opened(); ... if (!fresh()) return;
+   */
+  function lastOnly() {
+    let current = 0;
+    return () => {
+      const mine = ++current;
+      return () => mine === current;
+    };
   }
 
   /** Field errors of one form: <span data-error-for="field">. */
@@ -1125,6 +1180,8 @@ const Units = (() => {
     let options = null;   // what the project form needs (getProjectForm)
     let editing = null;   // project being edited, null = new
     const errors = formErrors('project-form');
+    const detailOpened = lastOnly();
+    const formOpened = lastOnly();
 
     // ----- dashboard -----
 
@@ -1183,6 +1240,8 @@ const Units = (() => {
     // ----- detail -----
 
     async function openDetail(id, message) {
+      const fresh = detailOpened();
+      current = null;
       View.show('view-project');
       ['project-status', 'project-info', 'project-percent'].forEach((n) => setText(n, ''));
       const known = projects.find((p) => p.id === id);
@@ -1191,9 +1250,11 @@ const Units = (() => {
       $('project-rows').replaceChildren();
       $('project-donations').replaceChildren();
       $('project-donate').hidden = true;
-      $('project-edit').hidden = true;
+      ['project-edit', 'project-report', 'project-report-box', 'project-others-box', 'project-no-goals', 'project-no-donations']
+        .forEach((n) => { $(n).hidden = true; });
       showMessage('project-message', 'Cargando…');
       const result = await Api.call('getProject', { id: id });
+      if (!fresh()) return;
       if (!result.ok) return showMessage('project-message', result.error.message, true);
       showMessage('project-message', message || '');
       current = result.data;
@@ -1203,11 +1264,13 @@ const Units = (() => {
     // CU-09: the API answers with the PDF itself (a copy also stays in the system
     // account's Drive). The browser offers it as a download.
     async function makeReport(kind) {
+      const project = current;
       const link = $('project-report-link');
       link.hidden = true;
       $('project-report-kinds').querySelectorAll('button').forEach((b) => { b.disabled = true; });
       showMessage('project-report-message', 'Generando el PDF… (tarda unos segundos)');
-      const result = await Api.call('generateReport', { projectId: current.id, kind: kind });
+      const result = await Api.call('generateReport', { projectId: project.id, kind: kind });
+      if (current !== project) return; // another project is on the screen now
       $('project-report-kinds').querySelectorAll('button').forEach((b) => { b.disabled = false; });
       if (!result.ok) return showMessage('project-report-message', result.error.message, true);
       showMessage('project-report-message', '');
@@ -1271,6 +1334,7 @@ const Units = (() => {
 
     // CU-05: the reason is asked in a row under the donation (no browser pop-ups).
     function askVoid(row, d) {
+      const projectId = current.id;
       if (row.nextSibling && row.nextSibling.classList && row.nextSibling.classList.contains('void-row')) return;
       const box = document.createElement('tr');
       box.className = 'void-row';
@@ -1286,7 +1350,7 @@ const Units = (() => {
         if (!input.value.trim()) { msg.textContent = 'Escribe el motivo.'; return; }
         const result = await busy(confirm, 'Anulando…', () => Api.call('voidDonation', { id: d.id, reason: input.value.trim() }));
         if (!result.ok) { msg.textContent = result.error.message; return; }
-        openDetail(current.id, 'Donativo ' + d.id + ' anulado. Ya no cuenta en el avance.');
+        openDetail(projectId, 'Donativo ' + d.id + ' anulado. Ya no cuenta en el avance.');
       });
       td.append(el('span', 'Anular ' + Format.number(d.quantity) + ' ' + d.article + ' de ' + d.donor + ': '), input, confirm,
         button('Cancelar', () => box.remove(), 'secondary'), msg);
@@ -1298,6 +1362,7 @@ const Units = (() => {
     // ----- form (CU-03) -----
 
     async function openForm(project) {
+      const fresh = formOpened();
       editing = project;
       View.show('view-project-form');
       const form = $('project-form');
@@ -1310,6 +1375,7 @@ const Units = (() => {
       setText('project-form-title', project ? 'Editar proyecto y metas' : 'Nuevo proyecto');
 
       const result = await Api.call('getProjectForm');
+      if (!fresh()) return;
       if (!result.ok) return showMessage('project-form-message', result.error.message, true);
       options = result.data;
       showMessage('project-form-message', '');
@@ -1397,6 +1463,7 @@ const Units = (() => {
       const data = {
         mode: editing ? 'update' : 'create',
         id: editing ? editing.id : '',
+        version: editing ? editing.version : '', // stops us from erasing someone else's changes
         name: form.elements.name.value.trim(),
         commission: form.elements.commission.value,
         eventDate: form.elements.eventDate.value,
@@ -1629,13 +1696,14 @@ const Units = (() => {
       if (!quantityText || !Number.isInteger(data.quantity) || data.quantity < 1) bad = errors.show('quantity', 'Escribe una cantidad entera mayor que 0.');
       if (!data.donorId) bad = errors.show('donorId', $('donor-new').hidden ? 'Busca y elige al donante (o dalo de alta).' : 'Primero guarda al nuevo donante.');
       if (bad) return;
+      const donorName = donor.name; // the person may leave this screen while it saves
 
       const result = await busy($('donation-save'), 'Guardando…', () => Api.call('registerDonation', data));
       if (!result.ok) return showError(errors, 'donation-form-message', result.error);
 
       lastProjectId = data.projectId;
       const a = result.data.article;
-      const what = Format.number(result.data.donation.quantity) + ' ' + (a ? a.article : '') + ' de ' + donor.name;
+      const what = Format.number(result.data.donation.quantity) + ' ' + (a ? a.article : '') + ' de ' + donorName;
       const progress = a && a.goal
         ? a.article + ': ' + Format.number(a.received) + ' / ' + Format.number(a.goal) + (a.missing > 0 ? ' (' + Units.missing(a.missing, '', Format.number) + ')' : ' ✔ meta completa')
         : 'Sin meta para este artículo (otros recibidos: ' + Format.number(a ? a.received : 0) + ').';
@@ -1686,6 +1754,8 @@ const Units = (() => {
     let warned = false;      // the request form showed warnings
     const donorErrors = formErrors('donor-form');
     const requestErrors = formErrors('request-form');
+    const detailOpened = lastOnly();
+    const requestOpened = lastOnly();
 
     // Same idea as the server's Sanitize.key: case, accents and spaces do not matter.
     const key = (text) => String(text || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
@@ -1743,6 +1813,7 @@ const Units = (() => {
     // ----- file -----
 
     async function openDetail(id, message) {
+      const fresh = detailOpened();
       View.show('view-donor');
       ['donor-name', 'donor-type', 'donor-public'].forEach((n) => setText(n, ''));
       $('donor-contact').hidden = true;
@@ -1752,6 +1823,7 @@ const Units = (() => {
       $('donor-edit').hidden = true;
       showMessage('donor-message', 'Cargando…');
       const result = await Api.call('getDonor', { id: id });
+      if (!fresh()) return;
       if (!result.ok) return showMessage('donor-message', result.error.message, true);
       showMessage('donor-message', message || '');
       current = result.data;
@@ -1811,6 +1883,7 @@ const Units = (() => {
 
     // Answer of a request: status and follow-up date, in a row under it.
     function askUpdate(row, r) {
+      const donorId = current.id;
       if (row.nextSibling && row.nextSibling.classList && row.nextSibling.classList.contains('void-row')) return;
       const box = document.createElement('tr');
       box.className = 'void-row';
@@ -1829,7 +1902,7 @@ const Units = (() => {
       const save = button('Guardar', async () => {
         const result = await busy(save, 'Guardando…', () => Api.call('saveRequest', { mode: 'update', id: r.id, status: status.value, followUpOn: follow.value }));
         if (!result.ok) { msg.textContent = result.error.message; return; }
-        openDetail(current.id, result.data.changed ? 'Solicitud ' + r.id + ' actualizada.' : 'Sin cambios.');
+        openDetail(donorId, result.data.changed ? 'Solicitud ' + r.id + ' actualizada.' : 'Sin cambios.');
       });
       td.append(el('span', 'Estatus '), status, el('span', ' Seguimiento '), follow, save,
         button('Cancelar', () => box.remove(), 'secondary'), msg);
@@ -1868,6 +1941,7 @@ const Units = (() => {
       const data = {
         mode: editing ? 'update' : 'create',
         id: editing ? editing.id : '',
+        version: editing ? editing.version : '', // stops us from erasing someone else's changes
         name: form.elements.name.value.trim(),
         type: form.elements.type.value,
         contactName: form.elements.contactName.value.trim(),
@@ -1887,6 +1961,7 @@ const Units = (() => {
     // ----- request (CU-08) -----
 
     async function openRequest(donor) {
+      const fresh = requestOpened();
       requestDonor = donor;
       View.show('view-request');
       setText('request-donor', donor.name);
@@ -1894,6 +1969,7 @@ const Units = (() => {
       form.hidden = true;
       showMessage('request-message', 'Revisando solicitudes anteriores…');
       const result = await Api.call('checkDonorRequests', { donorId: donor.id });
+      if (!fresh()) return;
       if (!result.ok) return showMessage('request-message', result.error.message, true);
       showMessage('request-message', '');
       const o = result.data;
@@ -1952,7 +2028,7 @@ const Units = (() => {
         }
         return showError(requestErrors, 'request-form-message', result.error);
       }
-      openDetail(requestDonor.id, 'Solicitud ' + result.data.request.id + ' guardada.');
+      openDetail(data.donorId, 'Solicitud ' + result.data.request.id + ' guardada.');
     }
 
     $('donors-search').addEventListener('input', renderList);
