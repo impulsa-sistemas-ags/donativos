@@ -2,7 +2,7 @@
 <html lang="es">
   <head>
     <meta charset="utf-8">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-nT42pma9WKRkkBJCem3HO08fVV192Pw48LzKs3j+Gdk=' 'sha256-u9adcTqmQhquB7An0Lawkvx0EUcFWxzpyvfQzh2qinA=' 'sha256-e6aaGKu3XMozFfL4OR29DtNJOHby2mlHNMHuaurYvLo=' 'sha256-ZWAMOQlQC62h5bhy+pFLsUcT5Qc83KHi500QkJvJWfc=' 'sha256-vKjT8Ml42aUUaGJLhCuhnYjXFcrcictnbQo+eA3HSzk=' 'sha256-/CdczGScIAvaOjebPxHq/3uriRGeM6WlaNFv6o6gFqM=' 'sha256-VYDosW4lOYyh7sVZPvjjtBjSb1Z8EVQjQc/B63BzZCA=' 'sha256-So0Hp3/8m87s8Grq85wEesuF50JQ7KyZGB1G+E8+UCc=' 'sha256-gdbFAhquKRAMElbkqt7UsFTWe6dmPbNcn/DC4XZ+XZA=' https://accounts.google.com/gsi/client; style-src 'unsafe-inline' https://accounts.google.com/gsi/style; img-src data:; frame-src https://accounts.google.com/gsi/; connect-src 'self' https://accounts.google.com/gsi/ https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-nT42pma9WKRkkBJCem3HO08fVV192Pw48LzKs3j+Gdk=' 'sha256-u9adcTqmQhquB7An0Lawkvx0EUcFWxzpyvfQzh2qinA=' 'sha256-e6aaGKu3XMozFfL4OR29DtNJOHby2mlHNMHuaurYvLo=' 'sha256-ZWAMOQlQC62h5bhy+pFLsUcT5Qc83KHi500QkJvJWfc=' 'sha256-vKjT8Ml42aUUaGJLhCuhnYjXFcrcictnbQo+eA3HSzk=' 'sha256-/CdczGScIAvaOjebPxHq/3uriRGeM6WlaNFv6o6gFqM=' 'sha256-VYDosW4lOYyh7sVZPvjjtBjSb1Z8EVQjQc/B63BzZCA=' 'sha256-gdbFAhquKRAMElbkqt7UsFTWe6dmPbNcn/DC4XZ+XZA=' https://accounts.google.com/gsi/client; style-src 'unsafe-inline' https://accounts.google.com/gsi/style; img-src data:; frame-src https://accounts.google.com/gsi/; connect-src 'self' https://accounts.google.com/gsi/ https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <link rel="preconnect" href="https://script.google.com">
     <link rel="preconnect" href="https://script.googleusercontent.com" crossorigin>
@@ -79,10 +79,6 @@
   @media (prefers-reduced-motion: reduce) { .message.loading::before { animation-duration: 4s; } }
   .error { color: var(--red); }
   .warn-text { color: #8a5a00; font-weight: 600; }
-  .document { max-width: 48rem; overflow-wrap: anywhere; }
-  .document h2 { margin-top: 2rem; }
-  .document .table-wrap { margin: 0.75rem 0; }
-  .document td.stack::before { display: block; }
   .warning { border: 1px solid #e0a800; background: #fff8e1; border-radius: var(--radius); padding: 0.75rem 1rem; margin-bottom: 1rem; }
   .warning p { margin-top: 0; }
   .warning ul { margin: 0.25rem 0 0.75rem; padding-left: 1.2rem; }
@@ -220,7 +216,6 @@
           <p><strong id="account-name"></strong></p>
           <p><span id="account-role" class="badge"></span></p>
           <p id="account-email" class="small"></p>
-          <button type="button" id="account-privacy" class="secondary">Aviso de privacidad</button>
           <button type="button" class="secondary" data-change-account>Cambiar de cuenta</button>
         </div>
       </details>
@@ -263,14 +258,6 @@
         <p id="error-detail" class="small"></p>
         <button type="button" id="retry">Intentar de nuevo</button>
       </section>
-
-      <!-- Aviso de privacidad: the text comes from the API, only for people who signed in -->
-<section id="view-privacy" hidden>
-  <p><button type="button" id="privacy-back" class="back">← Volver</button></p>
-  <p id="privacy-message" class="message" hidden></p>
-  <p id="privacy-draft" class="warning" hidden>Borrador: falta que lo apruebe la Asamblea General.</p>
-  <article id="privacy-text" class="document"></article>
-</section>
 
       <!-- CU-02 Tablero de proyectos -->
 <section id="view-projects" data-group="projects" hidden>
@@ -2208,62 +2195,6 @@ const Units = (() => {
 
   Routes.users = Users.open;
   Routes.audit = Audit.open;
-</script>
-
-    <script>
-  // ---------- Aviso de privacidad ----------
-  const Privacy = (() => {
-    let loaded = false; // the text does not change while the page is open
-
-    async function open() {
-      $('account').open = false;
-      View.show('view-privacy');
-      if (loaded) return;
-      showMessage('privacy-message', 'Cargando…');
-      const result = await Api.call('getPrivacyNotice');
-      if (!result.ok) return showMessage('privacy-message', result.error.message, true);
-      showMessage('privacy-message', '');
-      $('privacy-draft').hidden = !!result.data.approvedOn;
-      render(result.data.blocks);
-      loaded = true;
-    }
-
-    function render(blocks) {
-      const nodes = [];
-      let list = null;
-      blocks.forEach((b) => {
-        if (b.kind !== 'item') list = null;
-        if (b.kind === 'item') {
-          if (!list) nodes.push(list = el('ul'));
-          list.appendChild(el('li', b.content));
-        } else if (b.kind === 'table') nodes.push(table(b.content));
-        else nodes.push(el({ title: 'h2', heading: 'h3' }[b.kind] || 'p', b.content));
-      });
-      $('privacy-text').replaceChildren(...nodes);
-    }
-
-    function table([header, ...rows]) {
-      const wrap = el('div', null, 'table-wrap');
-      const node = el('table');
-      const head = el('thead');
-      const titles = el('tr');
-      header.forEach((h) => titles.appendChild(el('th', h)));
-      head.appendChild(titles);
-      const body = el('tbody');
-      rows.forEach((r) => {
-        const row = el('tr');
-        r.forEach((text, i) => { cell(row, text, 'stack').dataset.label = header[i]; });
-        body.appendChild(row);
-      });
-      node.append(head, body);
-      wrap.appendChild(node);
-      return wrap;
-    }
-
-    $('account-privacy').addEventListener('click', open);
-    $('privacy-back').addEventListener('click', goHome);
-    return { open };
-  })();
 </script>
 
     <script>
