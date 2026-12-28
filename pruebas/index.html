@@ -2,7 +2,7 @@
 <html lang="es">
   <head>
     <meta charset="utf-8">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-nT42pma9WKRkkBJCem3HO08fVV192Pw48LzKs3j+Gdk=' 'sha256-u9adcTqmQhquB7An0Lawkvx0EUcFWxzpyvfQzh2qinA=' 'sha256-e6aaGKu3XMozFfL4OR29DtNJOHby2mlHNMHuaurYvLo=' 'sha256-ZWAMOQlQC62h5bhy+pFLsUcT5Qc83KHi500QkJvJWfc=' 'sha256-vKjT8Ml42aUUaGJLhCuhnYjXFcrcictnbQo+eA3HSzk=' 'sha256-/CdczGScIAvaOjebPxHq/3uriRGeM6WlaNFv6o6gFqM=' 'sha256-VYDosW4lOYyh7sVZPvjjtBjSb1Z8EVQjQc/B63BzZCA=' 'sha256-gdbFAhquKRAMElbkqt7UsFTWe6dmPbNcn/DC4XZ+XZA=' https://accounts.google.com/gsi/client; style-src 'unsafe-inline' https://accounts.google.com/gsi/style; img-src data:; frame-src https://accounts.google.com/gsi/; connect-src 'self' https://accounts.google.com/gsi/ https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-nT42pma9WKRkkBJCem3HO08fVV192Pw48LzKs3j+Gdk=' 'sha256-u9adcTqmQhquB7An0Lawkvx0EUcFWxzpyvfQzh2qinA=' 'sha256-e6aaGKu3XMozFfL4OR29DtNJOHby2mlHNMHuaurYvLo=' 'sha256-ZWAMOQlQC62h5bhy+pFLsUcT5Qc83KHi500QkJvJWfc=' 'sha256-vKjT8Ml42aUUaGJLhCuhnYjXFcrcictnbQo+eA3HSzk=' 'sha256-iEbFVUZFjjjdkM+h/Nq4u5yO+XgnrOgU1zHQ8pmsiio=' 'sha256-WP8nDUyJq1+LxzZhn/l60lZJDP64/Wl/Q8CxEddJvy4=' 'sha256-gdbFAhquKRAMElbkqt7UsFTWe6dmPbNcn/DC4XZ+XZA=' https://accounts.google.com/gsi/client; style-src 'unsafe-inline' https://accounts.google.com/gsi/style; img-src data:; frame-src https://accounts.google.com/gsi/; connect-src 'self' https://accounts.google.com/gsi/ https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <link rel="preconnect" href="https://script.google.com">
     <link rel="preconnect" href="https://script.googleusercontent.com" crossorigin>
@@ -149,6 +149,8 @@
   tr.void-row input[type="text"] { width: 20rem; }
   th.num, td.num { text-align: right; white-space: nowrap; }
   td.one-line { white-space: nowrap; }
+  /* E-mails and ids have no spaces: without this they push the other columns out. */
+  @media (min-width: 60.01rem) { td.long { overflow-wrap: anywhere; min-width: 9rem; } }
 
   @media (max-width: 60rem) {
     main { padding: 1rem 0.9rem calc(var(--nav) + env(safe-area-inset-bottom) + 1.5rem); }
@@ -465,6 +467,7 @@
   <div class="toolbar">
     <input type="search" id="donors-search" class="grow" placeholder="Buscar por nombre" aria-label="Buscar donante">
     <label class="check"><input type="checkbox" id="donors-only-warn"> Solo con solicitud pendiente o reciente</label>
+    <label class="check"><input type="checkbox" id="donors-only-no-notice"> Solo sin aviso de privacidad</label>
     <button type="button" id="donors-new" hidden>+ Nuevo donante</button>
   </div>
   <p id="donors-message" class="message" hidden></p>
@@ -477,6 +480,7 @@
   <p><button type="button" id="donor-back" class="back">← Donantes</button></p>
   <h2 id="donor-name"></h2>
   <p><span id="donor-type" class="badge"></span> <span id="donor-public" class="small"></span></p>
+  <p id="donor-notice" class="small"></p>
   <dl id="donor-contact" class="facts" hidden></dl>
   <div class="toolbar">
     <button type="button" id="donor-request" hidden>+ Nueva solicitud</button>
@@ -534,6 +538,14 @@
     <p class="small">No escribas datos sensibles (salud, religión, ideas políticas, orientación sexual,
       origen étnico) ni datos de menores de edad. El donante debe conocer el aviso de privacidad
       de IMPULSA antes de guardar su teléfono o correo.</p>
+    <label>¿Cómo conoció el aviso de privacidad?
+      <select name="notice"></select>
+      <span class="field-error" data-error-for="notice"></span>
+    </label>
+    <label id="donor-notice-date" hidden>Fecha en que lo conoció *
+      <input type="date" name="noticeOn" min="2020-01-01">
+      <span class="field-error" data-error-for="noticeOn"></span>
+    </label>
     <label class="check">
       <input type="checkbox" name="showPublic">
       Acepta aparecer con su nombre en reportes públicos
@@ -1747,6 +1759,7 @@ const Units = (() => {
   const Donors = (() => {
     let donors = [];
     let types = [];
+    let noticeOptions = [];
     let canEdit = false;
     let current = null;      // donor shown in the file
     let editing = null;      // donor being edited, null = new
@@ -1782,6 +1795,7 @@ const Units = (() => {
       showMessage('donors-message', message || '');
       donors = result.data.donors;
       types = result.data.types;
+      noticeOptions = result.data.noticeOptions;
       canEdit = result.data.canEdit;
       $('donors-new').hidden = !canEdit;
       renderList();
@@ -1790,7 +1804,9 @@ const Units = (() => {
     function renderList() {
       const text = key($('donors-search').value);
       const onlyWarn = $('donors-only-warn').checked;
-      const shown = donors.filter((d) => (!text || key(d.name).includes(text)) && (!onlyWarn || d.warnings > 0));
+      const onlyNoNotice = $('donors-only-no-notice').checked;
+      const shown = donors.filter((d) => (!text || key(d.name).includes(text)) && (!onlyWarn || d.warnings > 0)
+        && (!onlyNoNotice || !d.hasNotice));
       $('donors-list').replaceChildren(...shown.map((d) => {
         const card = el('button', null, 'card');
         card.type = 'button';
@@ -1804,6 +1820,7 @@ const Units = (() => {
           card.appendChild(el('span', 'Sin solicitudes', 'small'));
         }
         card.appendChild(el('span', Format.number(d.donations) + (d.donations === 1 ? ' donativo' : ' donativos'), 'small'));
+        if (!d.hasNotice) card.appendChild(el('span', 'Falta el aviso de privacidad', 'small'));
         card.addEventListener('click', () => openDetail(d.id));
         return card;
       }));
@@ -1815,7 +1832,7 @@ const Units = (() => {
     async function openDetail(id, message) {
       const fresh = detailOpened();
       View.show('view-donor');
-      ['donor-name', 'donor-type', 'donor-public'].forEach((n) => setText(n, ''));
+      ['donor-name', 'donor-type', 'donor-public', 'donor-notice'].forEach((n) => setText(n, ''));
       $('donor-contact').hidden = true;
       $('donor-requests').replaceChildren();
       $('donor-donations').replaceChildren();
@@ -1828,6 +1845,7 @@ const Units = (() => {
       showMessage('donor-message', message || '');
       current = result.data;
       types = current.types;
+      noticeOptions = current.noticeOptions;
       renderDetail();
     }
 
@@ -1836,6 +1854,9 @@ const Units = (() => {
       setText('donor-name', d.name);
       setText('donor-type', d.typeLabel);
       setText('donor-public', d.showPublic ? 'Acepta aparecer en reportes públicos' : 'No aparece con su nombre en reportes públicos');
+      setText('donor-notice', d.notice ? 'Aviso de privacidad: ' + d.noticeLabel + ' · ' + Format.day(d.noticeOn)
+        : '⚠ Falta darle a conocer el aviso de privacidad');
+      $('donor-notice').className = d.notice ? 'small' : 'small warn-text';
       $('donor-request').hidden = !d.canRequest;
       $('donor-edit').hidden = !d.canEdit;
 
@@ -1928,9 +1949,22 @@ const Units = (() => {
       form.elements.phone.value = donor ? donor.phone : '';
       form.elements.email.value = donor ? donor.email : '';
       form.elements.notes.value = donor ? donor.notes : '';
+      form.elements.notice.replaceChildren(option('', 'Todavía no'), ...noticeOptions.map((n) => option(n.value, n.label)));
+      form.elements.notice.value = donor ? donor.notice : '';
+      form.elements.noticeOn.value = donor ? donor.noticeOn : '';
+      form.elements.noticeOn.max = Format.today();
+      showNoticeDate();
       form.elements.showPublic.checked = donor ? donor.showPublic : false;
       form.elements.confirmsNonPartisan.checked = donor ? donor.confirmsNonPartisan : false;
       focusField(form.elements.name);
+    }
+
+    // The date only matters once they know the notice; today is the usual answer.
+    function showNoticeDate() {
+      const { notice, noticeOn } = $('donor-form').elements;
+      $('donor-notice-date').hidden = !notice.value;
+      if (!notice.value) noticeOn.value = '';
+      else if (!noticeOn.value) noticeOn.value = Format.today();
     }
 
     async function saveDonor(event) {
@@ -1948,6 +1982,8 @@ const Units = (() => {
         phone: form.elements.phone.value.trim(),
         email: form.elements.email.value.trim(),
         notes: form.elements.notes.value.trim(),
+        notice: form.elements.notice.value,
+        noticeOn: form.elements.noticeOn.value,
         showPublic: form.elements.showPublic.checked,
         confirmsNonPartisan: form.elements.confirmsNonPartisan.checked,
       };
@@ -2033,10 +2069,12 @@ const Units = (() => {
 
     $('donors-search').addEventListener('input', renderList);
     $('donors-only-warn').addEventListener('change', renderList);
+    $('donors-only-no-notice').addEventListener('change', renderList);
     $('donors-new').addEventListener('click', () => openForm(null));
     $('donor-back').addEventListener('click', () => openList());
     $('donor-edit').addEventListener('click', () => openForm(current));
     $('donor-request').addEventListener('click', () => openRequest(current));
+    $('donor-form').elements.notice.addEventListener('change', showNoticeDate);
     $('donor-form').addEventListener('submit', saveDonor);
     $('donor-form-cancel').addEventListener('click', () => (editing ? openDetail(editing.id) : openList()));
     $('request-form').addEventListener('submit', saveRequest);
@@ -2086,7 +2124,7 @@ const Units = (() => {
         const row = document.createElement('tr');
         if (!u.active) row.className = 'inactive';
         cell(row, u.name);
-        cell(row, u.email);
+        cell(row, u.email, 'long');
         cell(row, roleLabel(u.role));
         cell(row, u.commission);
         cell(row, u.active ? 'Sí' : 'No');
@@ -2178,10 +2216,10 @@ const Units = (() => {
       result.data.entries.forEach((e) => {
         const row = document.createElement('tr');
         cell(row, Format.moment(e.at), 'one-line');
-        cell(row, e.email);
+        cell(row, e.email, 'long');
         cell(row, ACTION_LABELS[e.action] || e.action, 'one-line');
-        cell(row, [e.entity, e.entityId].filter(Boolean).join(' '));
-        cell(row, e.detail);
+        cell(row, [e.entity, e.entityId].filter(Boolean).join(' '), 'long');
+        cell(row, e.detail, 'long');
         body.appendChild(row);
       });
       const n = result.data.entries.length;
